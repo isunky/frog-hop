@@ -1829,3 +1829,299 @@ button:focus-visible {
     transition-duration: 0.01ms;
   }
 }
+
+/* Three-level adventure */
+.game-shell--butterfly {
+  background:
+    radial-gradient(circle at 12% 20%, rgba(255, 244, 221, 0.88) 0 7%, transparent 7.2%),
+    radial-gradient(circle at 89% 8%, rgba(255, 190, 175, 0.42) 0 10%, transparent 10.2%),
+    linear-gradient(165deg, #fff8ed 0%, #e8f7ef 48%, #d4eee5 100%);
+}
+
+.game-shell--starlight {
+  background:
+    radial-gradient(circle at 14% 14%, rgba(255, 247, 174, 0.82) 0 2%, transparent 2.3%),
+    radial-gradient(circle at 82% 18%, rgba(255, 255, 255, 0.56) 0 1.5%, transparent 1.8%),
+    linear-gradient(165deg, #dfe8ff 0%, #d7efef 44%, #c4e4de 100%);
+}
+
+.pond--sunny {
+  background:
+    radial-gradient(circle at 32% 27%, rgba(255, 255, 255, 0.44) 0 1.4%, transparent 1.6%),
+    linear-gradient(145deg, #b1ebd6 0%, #7ed9d1 48%, #62cec6 100%);
+}
+
+.pond--butterfly {
+  background:
+    radial-gradient(circle at 75% 24%, rgba(255, 218, 205, 0.44) 0 16%, transparent 16.5%),
+    radial-gradient(circle at 30% 67%, rgba(255, 255, 255, 0.25) 0 1.4%, transparent 1.7%),
+    linear-gradient(145deg, #a9e9d8 0%, #67d1c7 48%, #5cc6bc 100%);
+}
+
+.pond--starlight {
+  background:
+    radial-gradient(circle at 72% 20%, rgba(255, 235, 132, 0.35) 0 12%, transparent 12.5%),
+    radial-gradient(circle at 32% 27%, rgba(255, 255, 255, 0.3) 0 1.4%, transparent 1.6%),
+    linear-gradient(145deg, #75c8c9 0%, #4baeb6 50%, #438ba6 100%);
+}
+
+.pond--starlight::before {
+  opacity: 1;
+  background:
+    radial-gradient(circle at 18% 18%, #fff9c8 0 1px, transparent 1.8px),
+    radial-gradient(circle at 82% 16%, #fff9c8 0 1px, transparent 1.8px),
+    radial-gradient(circle at 76% 52%, #fff9c8 0 1px, transparent 1.8px),
+    repeating-radial-gradient(ellipse at 50% 20%, transparent 0 43px, rgba(255, 255, 255, 0.08) 44px 46px, transparent 47px 92px);
+}
+
+.theme-mark {
+  position: absolute;
+  z-index: 3;
+  color: rgba(255, 248, 191, 0.92);
+  font-size: clamp(25px, 5vw, 44px);
+  font-weight: 900;
+  text-shadow: 0 3px 0 rgba(44, 118, 101, 0.16);
+  animation: sparkle 1.9s ease-in-out infinite;
+}
+
+.theme-mark--one {
+  top: 10%;
+  left: 9%;
+}
+
+.theme-mark--two {
+  top: 26%;
+  right: 8%;
+  animation-delay: -0.8s;
+}
+
+.pond--butterfly .theme-mark {
+  color: #ff9d91;
+}
+
+.pond--starlight .theme-mark {
+  color: #fff3a6;
+}
+
+.map-button {
+  display: inline-flex;
+  min-width: 72px;
+  height: 42px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 2px solid #b9dfd3;
+  border-radius: 999px;
+  background: rgba(255, 253, 244, 0.94);
+  box-shadow: 0 4px 0 rgba(42, 135, 104, 0.18);
+  color: #3d7e6c;
+  font-size: 12px;
+  font-weight: 900;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-button:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 rgba(42, 135, 104, 0.18);
+}
+
+.level-map-card {
+  width: min(560px, 100%);
+}
+
+.level-map {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
+.level-map::before {
+  position: absolute;
+  z-index: 0;
+  top: 43px;
+  right: 16%;
+  left: 16%;
+  height: 7px;
+  border-radius: 999px;
+  background: repeating-linear-gradient(90deg, #abdccc 0 11px, transparent 11px 19px);
+  content: "";
+}
+
+.level-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-width: 0;
+  min-height: 130px;
+  cursor: pointer;
+  place-items: center;
+  gap: 2px;
+  padding: 9px 6px 10px;
+  border: 3px solid #dcece6;
+  border-radius: 22px;
+  background: #f8fffb;
+  box-shadow: 0 6px 0 #d5e7e0;
+  color: #397566;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.level-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+}
+
+.level-card:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #d5e7e0;
+}
+
+.level-card--selected {
+  border-color: #4dbb69;
+  box-shadow: 0 6px 0 #8dce8a, 0 0 0 4px rgba(91, 195, 100, 0.16);
+}
+
+.level-card--butterfly.level-card--selected {
+  border-color: #ef8d7b;
+  box-shadow: 0 6px 0 #e6a08f, 0 0 0 4px rgba(242, 142, 116, 0.15);
+}
+
+.level-card--starlight.level-card--selected {
+  border-color: #7b91cf;
+  box-shadow: 0 6px 0 #a5b1d8, 0 0 0 4px rgba(112, 132, 202, 0.14);
+}
+
+.level-card--locked {
+  cursor: not-allowed;
+  background: #eff5f2;
+  color: #a2b6b0;
+  filter: saturate(0.55);
+  opacity: 0.82;
+}
+
+.level-card--complete .level-card__symbol {
+  color: #efb72f;
+}
+
+.level-card__number {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.76);
+  color: #6b9388;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.level-card__symbol {
+  display: grid;
+  width: 43px;
+  height: 43px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(44, 112, 94, 0.13);
+  color: #f0ba38;
+  font-size: 23px;
+  line-height: 1;
+}
+
+.level-card--butterfly .level-card__symbol {
+  color: #ea8275;
+}
+
+.level-card--starlight .level-card__symbol {
+  color: #7389ca;
+}
+
+.level-card strong {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 15px;
+  font-weight: 900;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level-card small {
+  overflow: hidden;
+  max-width: 100%;
+  color: #819c94;
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finish-actions {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.secondary-button {
+  min-height: 36px;
+  cursor: pointer;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: #5c8a7c;
+  font-size: 14px;
+  font-weight: 900;
+  text-decoration: underline;
+  text-decoration-color: rgba(92, 138, 124, 0.35);
+  text-underline-offset: 4px;
+}
+
+@media (max-width: 640px) {
+  .level-map {
+    gap: 6px;
+    margin-bottom: 15px;
+  }
+
+  .level-map::before {
+    right: 14%;
+    left: 14%;
+  }
+
+  .level-card {
+    min-height: 112px;
+    padding: 7px 3px 8px;
+    border-radius: 18px;
+  }
+
+  .level-card__number {
+    top: 6px;
+    left: 7px;
+    width: 21px;
+    height: 21px;
+    font-size: 10px;
+  }
+
+  .level-card__symbol {
+    width: 36px;
+    height: 36px;
+    font-size: 19px;
+  }
+
+  .level-card strong {
+    font-size: 13px;
+  }
+
+  .level-card small {
+    font-size: 8px;
+  }
+
+  .map-button {
+    min-width: 59px;
+    height: 38px;
+    font-size: 10px;
+  }
+}

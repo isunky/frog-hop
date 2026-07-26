@@ -3,14 +3,21 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-type GameStatus = "welcome" | "playing" | "finished" | "gameover";
-type DifficultyId = "easy" | "brave" | "expert";
+type GameStatus =
+  | "map"
+  | "playing"
+  | "levelComplete"
+  | "adventureComplete"
+  | "gameover";
+type LevelId = 1 | 2 | 3;
+type LevelTheme = "sunny" | "butterfly" | "starlight";
 type MissReason = "miss" | "timeout" | "timing";
 
 type Pad = {
@@ -34,6 +41,29 @@ type Note = [
   wave?: OscillatorType,
 ];
 
+type Level = {
+  id: LevelId;
+  name: string;
+  shortLabel: string;
+  mapHint: string;
+  theme: LevelTheme;
+  symbol: string;
+  hearts: number;
+  turnMs: number;
+  aimMs: number;
+  successWidth: number;
+  move: number;
+  moveDuration: number;
+  padScale: number;
+  pathIndexes: number[];
+};
+
+type AdventureProgress = {
+  version: 1;
+  unlockedLevel: LevelId;
+  completedLevels: LevelId[];
+};
+
 const COURSE: Pad[] = [
   { x: 50, y: 76, size: 96, tilt: -7 },
   { x: 25, y: 68, size: 82, tilt: 8 },
@@ -46,16 +76,18 @@ const COURSE: Pad[] = [
   { x: 50, y: 13, size: 104, tilt: -3 },
 ];
 
-const TOTAL_JUMPS = COURSE.length - 1;
+const LEVEL_IDS: LevelId[] = [1, 2, 3];
+const PROGRESS_KEY = "frog-hop-progress-v1";
 const CHEERS = ["好棒！", "跳得真准！", "呱呱厉害！", "追上它啦！"];
 
-const DIFFICULTIES = {
-  easy: {
-    id: "easy",
-    label: "轻松",
-    shortLabel: "轻松模式",
-    symbol: "●",
-    note: "荷叶慢慢动",
+const LEVELS: Record<LevelId, Level> = {
+  1: {
+    id: 1,
+    name: "阳光荷塘",
+    shortLabel: "慢慢练习",
+    mapHint: "跟着光点慢慢跳",
+    theme: "sunny",
+    symbol: "☀",
     hearts: 4,
     turnMs: 6500,
     aimMs: 3000,
@@ -63,13 +95,15 @@ const DIFFICULTIES = {
     move: 20,
     moveDuration: 3.4,
     padScale: 1.08,
+    pathIndexes: [0, 2, 4, 6, 8],
   },
-  brave: {
-    id: "brave",
-    label: "勇气",
-    shortLabel: "勇气挑战",
-    symbol: "★",
-    note: "速度刚刚好",
+  2: {
+    id: 2,
+    name: "蝴蝶花湾",
+    shortLabel: "勇敢跳跳",
+    mapHint: "追着蝴蝶勇敢跳",
+    theme: "butterfly",
+    symbol: "ʚɞ",
     hearts: 3,
     turnMs: 4300,
     aimMs: 2200,
@@ -77,13 +111,15 @@ const DIFFICULTIES = {
     move: 36,
     moveDuration: 2.45,
     padScale: 0.92,
+    pathIndexes: [0, 1, 2, 3, 5, 7, 8],
   },
-  expert: {
-    id: "expert",
-    label: "高手",
-    shortLabel: "跳跳高手",
-    symbol: "◆",
-    note: "又快又灵活",
+  3: {
+    id: 3,
+    name: "星光荷塘",
+    shortLabel: "星光高手",
+    mapHint: "追上最亮的星星",
+    theme: "starlight",
+    symbol: "✦",
     hearts: 2,
     turnMs: 3000,
     aimMs: 1500,
@@ -91,12 +127,64 @@ const DIFFICULTIES = {
     move: 50,
     moveDuration: 1.8,
     padScale: 0.78,
+    pathIndexes: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   },
-} as const;
+};
 
 type AudioWindow = typeof window & {
   webkitAudioContext?: typeof AudioContext;
 };
+
+function isLevelId(value: unknown): value is LevelId {
+  return value === 1 || value === 2 || value === 3;
+}
+
+function defaultProgress(): AdventureProgress {
+  return { version: 1, unlockedLevel: 1, completedLevels: [] };
+}
+
+function readProgress(): AdventureProgress {
+  if (typeof window === "undefined") return defaultProgress();
+
+  try {
+    const raw = window.localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return defaultProgress();
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return defaultProgress();
+    const stored = parsed as {
+      version?: unknown;
+      unlockedLevel?: unknown;
+      completedLevels?: unknown;
+    };
+    if (stored.version !== 1 || !isLevelId(stored.unlockedLevel)) {
+      return defaultProgress();
+    }
+
+    const completedLevels = Array.isArray(stored.completedLevels)
+      ? stored.completedLevels
+          .filter(isLevelId)
+          .filter((level, index, values) => values.indexOf(level) === index)
+          .filter((level) => level <= stored.unlockedLevel)
+          .sort((first, second) => first - second)
+      : [];
+
+    return {
+      version: 1,
+      unlockedLevel: stored.unlockedLevel,
+      completedLevels,
+    };
+  } catch {
+    return defaultProgress();
+  }
+}
+
+function writeProgress(progress: AdventureProgress) {
+  try {
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // Playing still works when device storage is unavailable.
+  }
+}
 
 function Frog({
   jumping = false,
@@ -136,11 +224,14 @@ function Frog({
 }
 
 export default function Home() {
-  const [status, setStatus] = useState<GameStatus>("welcome");
-  const [difficulty, setDifficulty] = useState<DifficultyId>("brave");
+  const [status, setStatus] = useState<GameStatus>("map");
+  const [selectedLevelId, setSelectedLevelId] = useState<LevelId>(1);
+  const [activeLevelId, setActiveLevelId] = useState<LevelId>(1);
+  const [unlockedLevel, setUnlockedLevel] = useState<LevelId>(1);
+  const [completedLevels, setCompletedLevels] = useState<LevelId[]>([]);
   const [step, setStep] = useState(0);
   const [stars, setStars] = useState(0);
-  const [hearts, setHearts] = useState(DIFFICULTIES.brave.hearts);
+  const [hearts, setHearts] = useState(LEVELS[1].hearts);
   const [timeLeft, setTimeLeft] = useState(100);
   const [aimPosition, setAimPosition] = useState(0);
   const [jumping, setJumping] = useState(false);
@@ -156,11 +247,23 @@ export default function Home() {
   const musicNodesRef = useRef<OscillatorNode[]>([]);
   const countdownRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
-  const heartsRef = useRef(DIFFICULTIES.brave.hearts);
+  const heartsRef = useRef(LEVELS[1].hearts);
   const aimPositionRef = useRef(0);
   const recoveringRef = useRef(false);
 
-  const selectedDifficulty = DIFFICULTIES[difficulty];
+  const displayLevel =
+    status === "map" ? LEVELS[selectedLevelId] : LEVELS[activeLevelId];
+  const activeLevel = LEVELS[activeLevelId];
+  const displayCourse = useMemo(
+    () => displayLevel.pathIndexes.map((index) => COURSE[index]),
+    [displayLevel],
+  );
+  const activeCourse = useMemo(
+    () => activeLevel.pathIndexes.map((index) => COURSE[index]),
+    [activeLevel],
+  );
+  const totalJumps = displayCourse.length - 1;
+  const activeTotalJumps = activeCourse.length - 1;
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((timer) => window.clearTimeout(timer));
@@ -291,39 +394,86 @@ export default function Home() {
     musicTimerRef.current = window.setInterval(scheduleMusicLoop, 6150);
   }, [scheduleMusicLoop, soundOn]);
 
-  const startGame = useCallback(() => {
+  const goToMap = useCallback(() => {
     clearTimers();
     stopCountdown();
-    const startingHearts = DIFFICULTIES[difficulty].hearts;
-
-    recoveringRef.current = true;
-    heartsRef.current = startingHearts;
-    setRound((value) => value + 1);
+    recoveringRef.current = false;
+    setRecovering(false);
+    setJumping(false);
+    setCheer("");
+    setSplash(null);
     setStep(0);
     setStars(0);
-    setHearts(startingHearts);
-    setTimeLeft(100);
-    setAimPosition(0);
-    aimPositionRef.current = 0;
-    setJumping(false);
-    setRecovering(true);
-    setSplash(null);
-    setCheer("准备——开始！");
-    setTurnKey((value) => value + 1);
-    setStatus("playing");
-    playNotes([
-      [523, 0, 0.12],
-      [659, 0.12, 0.14],
-      [784, 0.26, 0.18],
-    ]);
+    setStatus("map");
+  }, [clearTimers, stopCountdown]);
 
-    later(() => {
-      recoveringRef.current = false;
-      setRecovering(false);
-      setCheer("");
+  const startLevel = useCallback(
+    (levelId = selectedLevelId) => {
+      if (levelId > unlockedLevel) return;
+      const level = LEVELS[levelId];
+
+      clearTimers();
+      stopCountdown();
+      recoveringRef.current = true;
+      heartsRef.current = level.hearts;
+      setActiveLevelId(levelId);
+      setSelectedLevelId(levelId);
+      setRound((value) => value + 1);
+      setStep(0);
+      setStars(0);
+      setHearts(level.hearts);
+      setTimeLeft(100);
+      setAimPosition(0);
+      aimPositionRef.current = 0;
+      setJumping(false);
+      setRecovering(true);
+      setSplash(null);
+      setCheer(`第 ${levelId} 关，出发！`);
       setTurnKey((value) => value + 1);
-    }, 950);
-  }, [clearTimers, difficulty, later, playNotes, stopCountdown]);
+      setStatus("playing");
+      playNotes([
+        [523, 0, 0.12],
+        [659, 0.12, 0.14],
+        [784, 0.26, 0.18],
+      ]);
+
+      later(() => {
+        recoveringRef.current = false;
+        setRecovering(false);
+        setCheer("");
+        setTurnKey((value) => value + 1);
+      }, 950);
+    },
+    [clearTimers, later, playNotes, selectedLevelId, stopCountdown, unlockedLevel],
+  );
+
+  const finishLevel = useCallback(() => {
+    const nextUnlockedLevel = Math.min(
+      3,
+      Math.max(unlockedLevel, activeLevelId + 1),
+    ) as LevelId;
+    const nextCompletedLevels = [...new Set([...completedLevels, activeLevelId])]
+      .filter(isLevelId)
+      .sort((first, second) => first - second) as LevelId[];
+    const nextProgress: AdventureProgress = {
+      version: 1,
+      unlockedLevel: nextUnlockedLevel,
+      completedLevels: nextCompletedLevels,
+    };
+
+    setUnlockedLevel(nextUnlockedLevel);
+    setCompletedLevels(nextCompletedLevels);
+    writeProgress(nextProgress);
+    setSelectedLevelId(nextUnlockedLevel);
+    setStatus(activeLevelId === 3 ? "adventureComplete" : "levelComplete");
+    setCheer("");
+    playNotes([
+      [523, 0, 0.14],
+      [659, 0.14, 0.14],
+      [784, 0.28, 0.18],
+      [1047, 0.48, 0.28],
+    ]);
+  }, [activeLevelId, completedLevels, playNotes, unlockedLevel]);
 
   const registerMiss = useCallback(
     (reason: MissReason, point?: { x: number; y: number }) => {
@@ -331,7 +481,7 @@ export default function Home() {
         status !== "playing" ||
         jumping ||
         recoveringRef.current ||
-        step >= TOTAL_JUMPS
+        step >= activeTotalJumps
       ) {
         return;
       }
@@ -355,7 +505,7 @@ export default function Home() {
             : "扑通！差一点！";
       setCheer(missMessage);
 
-      const target = COURSE[step + 1];
+      const target = activeCourse[Math.min(step + 1, activeCourse.length - 1)];
       setSplash({
         x: point?.x ?? target.x,
         y: point?.y ?? target.y,
@@ -390,6 +540,8 @@ export default function Home() {
       }, 920);
     },
     [
+      activeCourse,
+      activeTotalJumps,
       clearTimers,
       jumping,
       later,
@@ -405,7 +557,7 @@ export default function Home() {
       status !== "playing" ||
       jumping ||
       recoveringRef.current ||
-      step >= TOTAL_JUMPS
+      step >= activeTotalJumps
     ) {
       return;
     }
@@ -429,28 +581,22 @@ export default function Home() {
       setJumping(false);
       setStars(nextStep);
       setCheer(
-        nextStep === TOTAL_JUMPS
-          ? "到家啦！"
+        nextStep === activeTotalJumps
+          ? "到终点啦！"
           : CHEERS[(nextStep - 1) % CHEERS.length],
       );
       setTurnKey((value) => value + 1);
     }, 620);
 
-    if (nextStep === TOTAL_JUMPS) {
-      later(() => {
-        setStatus("finished");
-        playNotes([
-          [523, 0, 0.14],
-          [659, 0.14, 0.14],
-          [784, 0.28, 0.18],
-          [1047, 0.48, 0.28],
-        ]);
-      }, 1120);
+    if (nextStep === activeTotalJumps) {
+      later(finishLevel, 1120);
     } else {
       later(() => setCheer(""), 1450);
     }
   }, [
+    activeTotalJumps,
     clearTimers,
+    finishLevel,
     jumping,
     later,
     playNotes,
@@ -464,12 +610,12 @@ export default function Home() {
       status !== "playing" ||
       jumping ||
       recoveringRef.current ||
-      step >= TOTAL_JUMPS
+      step >= activeTotalJumps
     ) {
       return;
     }
 
-    const successHalfWidth = selectedDifficulty.successWidth / 2;
+    const successHalfWidth = activeLevel.successWidth / 2;
     const lowerBound = 50 - successHalfWidth;
     const upperBound = 50 + successHalfWidth;
     const position = aimPositionRef.current;
@@ -480,10 +626,11 @@ export default function Home() {
       registerMiss("timing");
     }
   }, [
+    activeLevel.successWidth,
+    activeTotalJumps,
     jumping,
     jumpToNextPad,
     registerMiss,
-    selectedDifficulty.successWidth,
     status,
     step,
   ]);
@@ -501,18 +648,25 @@ export default function Home() {
   );
 
   useEffect(() => {
+    const progress = readProgress();
+    setUnlockedLevel(progress.unlockedLevel);
+    setCompletedLevels(progress.completedLevels);
+    setSelectedLevelId(progress.unlockedLevel);
+  }, []);
+
+  useEffect(() => {
     stopCountdown();
     if (
       status !== "playing" ||
       jumping ||
       recovering ||
-      step >= TOTAL_JUMPS
+      step >= activeTotalJumps
     ) {
       return;
     }
 
-    const duration = DIFFICULTIES[difficulty].turnMs;
-    const aimDuration = DIFFICULTIES[difficulty].aimMs;
+    const duration = activeLevel.turnMs;
+    const aimDuration = activeLevel.aimMs;
     const startedAt = performance.now();
     setTimeLeft(100);
     setAimPosition(0);
@@ -536,7 +690,9 @@ export default function Home() {
 
     return stopCountdown;
   }, [
-    difficulty,
+    activeLevel.aimMs,
+    activeLevel.turnMs,
+    activeTotalJumps,
     jumping,
     recovering,
     registerMiss,
@@ -562,14 +718,27 @@ export default function Home() {
       event.preventDefault();
       if (status === "playing") {
         attemptJump();
+      } else if (status === "levelComplete") {
+        startLevel((activeLevelId + 1) as LevelId);
+      } else if (status === "gameover") {
+        startLevel(activeLevelId);
+      } else if (status === "adventureComplete") {
+        goToMap();
       } else {
-        startGame();
+        startLevel(selectedLevelId);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [attemptJump, startGame, status]);
+  }, [
+    activeLevelId,
+    attemptJump,
+    goToMap,
+    selectedLevelId,
+    startLevel,
+    status,
+  ]);
 
   useEffect(
     () => () => {
@@ -581,23 +750,20 @@ export default function Home() {
     [clearTimers, stopCountdown, stopMusic],
   );
 
-  const frogPad = COURSE[step];
+  const frogPad = displayCourse[Math.min(step, displayCourse.length - 1)];
   const frogPosition = {
     "--frog-x": `${frogPad.x}%`,
     "--frog-y": `${frogPad.y}%`,
   } as CSSProperties;
-
-  const timerStyle = {
-    "--timer-left": `${timeLeft}%`,
-  } as CSSProperties;
+  const timerStyle = { "--timer-left": `${timeLeft}%` } as CSSProperties;
   const aimStyle = {
     "--aim-position": `${aimPosition}%`,
-    "--success-width": `${selectedDifficulty.successWidth}%`,
-    "--success-start": `${50 - selectedDifficulty.successWidth / 2}%`,
+    "--success-width": `${activeLevel.successWidth}%`,
+    "--success-start": `${50 - activeLevel.successWidth / 2}%`,
   } as CSSProperties;
 
   return (
-    <main className="game-shell">
+    <main className={`game-shell game-shell--${displayLevel.theme}`}>
       <div className="sky-decoration sky-decoration--one" />
       <div className="sky-decoration sky-decoration--two" />
 
@@ -605,16 +771,19 @@ export default function Home() {
         className="game-card"
         aria-label="青蛙跳跳跳游戏"
         data-round={round}
+        data-level={displayLevel.id}
       >
         <header className="game-header">
           <div className="score-pill" aria-label={`已经收集 ${stars} 颗星星`}>
             <span className="score-star">★</span>
             <span>{stars}</span>
-            <span className="score-total">/ {TOTAL_JUMPS}</span>
+            <span className="score-total">/ {totalJumps}</span>
           </div>
 
           <div className="title-lockup">
-            <span className="title-kicker">小呱的荷叶挑战</span>
+            <span className="title-kicker">
+              {status === "playing" ? `第 ${activeLevelId} 关 · ${activeLevel.name}` : "小呱的三关冒险"}
+            </span>
             <h1>青蛙跳跳跳</h1>
           </div>
 
@@ -629,11 +798,20 @@ export default function Home() {
           </button>
         </header>
 
-        <div className="pond" onPointerDown={handlePondPointerDown}>
+        <div
+          className={`pond pond--${displayLevel.theme}`}
+          onPointerDown={handlePondPointerDown}
+        >
           <div className="pond-glow pond-glow--one" />
           <div className="pond-glow pond-glow--two" />
           <div className="water-ring water-ring--one" />
           <div className="water-ring water-ring--two" />
+          <span className="theme-mark theme-mark--one" aria-hidden="true">
+            {displayLevel.theme === "sunny" ? "☀" : displayLevel.theme === "butterfly" ? "✿" : "✦"}
+          </span>
+          <span className="theme-mark theme-mark--two" aria-hidden="true">
+            {displayLevel.theme === "sunny" ? "✦" : displayLevel.theme === "butterfly" ? "ʚɞ" : "★"}
+          </span>
 
           <div className="reeds reeds--left" aria-hidden="true">
             <i />
@@ -648,26 +826,24 @@ export default function Home() {
 
           {status === "playing" && (
             <div className="challenge-hud">
-              <div
-                className="lives-pill"
-                aria-label={`还剩 ${hearts} 颗爱心`}
-              >
-                {Array.from(
-                  { length: selectedDifficulty.hearts },
-                  (_, index) => (
-                    <span
-                      className={index < hearts ? "heart heart--full" : "heart"}
-                      key={index}
-                    >
-                      ♥
-                    </span>
-                  ),
-                )}
+              <button className="map-button" type="button" onClick={goToMap}>
+                <span aria-hidden="true">⌂</span>
+                <span>地图</span>
+              </button>
+              <div className="lives-pill" aria-label={`还剩 ${hearts} 颗爱心`}>
+                {Array.from({ length: activeLevel.hearts }, (_, index) => (
+                  <span
+                    className={index < hearts ? "heart heart--full" : "heart"}
+                    key={index}
+                  >
+                    ♥
+                  </span>
+                ))}
               </div>
 
               <div className="timer-panel">
                 <div className="timer-label">
-                  <span>{selectedDifficulty.shortLabel}</span>
+                  <span>第 {activeLevelId} 关 · {activeLevel.shortLabel}</span>
                   <strong>{timeLeft < 28 ? "快！" : "瞄准星星"}</strong>
                 </div>
                 <div
@@ -679,9 +855,7 @@ export default function Home() {
                   aria-valuenow={Math.round(timeLeft)}
                 >
                   <span
-                    className={`timer-fill ${
-                      timeLeft < 28 ? "timer-fill--danger" : ""
-                    }`}
+                    className={`timer-fill ${timeLeft < 28 ? "timer-fill--danger" : ""}`}
                     style={timerStyle}
                   />
                 </div>
@@ -689,20 +863,14 @@ export default function Home() {
             </div>
           )}
 
-          {COURSE.map((pad, index) => {
+          {displayCourse.map((pad, index) => {
             const isTarget = status === "playing" && index === step + 1;
             const isVisited = index <= step;
             const targetSize = isTarget
-              ? Math.max(
-                  56,
-                  pad.size * selectedDifficulty.padScale - step * 1.4,
-                )
+              ? Math.max(56, pad.size * activeLevel.padScale - step * 1.4)
               : pad.size;
-            const targetMove = selectedDifficulty.move + step * 1.8;
-            const moveDuration = Math.max(
-              1.25,
-              selectedDifficulty.moveDuration - step * 0.07,
-            );
+            const targetMove = activeLevel.move + step * 1.8;
+            const moveDuration = Math.max(1.25, activeLevel.moveDuration - step * 0.07);
             const padStyle = {
               "--pad-x": `${pad.x}%`,
               "--pad-y": `${pad.y}%`,
@@ -717,9 +885,7 @@ export default function Home() {
             if (isTarget) {
               return (
                 <button
-                  className={`lily-pad lily-pad--target ${
-                    recovering ? "lily-pad--paused" : ""
-                  }`}
+                  className={`lily-pad lily-pad--target ${recovering ? "lily-pad--paused" : ""}`}
                   style={padStyle}
                   key={`${index}-${turnKey}`}
                   type="button"
@@ -733,56 +899,37 @@ export default function Home() {
                 >
                   <span className="lily-pad__leaf" />
                   <span className="target-halo" />
-                  <span className="target-star" aria-hidden="true">
-                    ★
-                  </span>
+                  <span className="target-star" aria-hidden="true">★</span>
                 </button>
               );
             }
 
             return (
               <div
-                className={`lily-pad ${
-                  isVisited ? "lily-pad--visited" : "lily-pad--waiting"
-                }`}
+                className={`lily-pad ${isVisited ? "lily-pad--visited" : "lily-pad--waiting"}`}
                 style={padStyle}
                 key={index}
                 aria-hidden="true"
               >
                 <span className="lily-pad__leaf" />
-                {(index === 3 || index === 6 || index === 8) && (
+                {(index === 2 || index === displayCourse.length - 2) && (
                   <span className="lily-flower">✿</span>
                 )}
               </div>
             );
           })}
 
-          <span className="butterfly butterfly--one" aria-hidden="true">
-            ʚɞ
-          </span>
-          <span className="butterfly butterfly--two" aria-hidden="true">
-            ʚɞ
-          </span>
-          <span className="water-spark water-spark--one" aria-hidden="true">
-            ✦
-          </span>
-          <span className="water-spark water-spark--two" aria-hidden="true">
-            ✦
-          </span>
-          <span className="water-spark water-spark--three" aria-hidden="true">
-            ✦
-          </span>
+          <span className="butterfly butterfly--one" aria-hidden="true">ʚɞ</span>
+          <span className="butterfly butterfly--two" aria-hidden="true">ʚɞ</span>
+          <span className="water-spark water-spark--one" aria-hidden="true">✦</span>
+          <span className="water-spark water-spark--two" aria-hidden="true">✦</span>
+          <span className="water-spark water-spark--three" aria-hidden="true">✦</span>
 
           {splash && (
             <div
               className="splash"
               key={splash.id}
-              style={
-                {
-                  "--splash-x": `${splash.x}%`,
-                  "--splash-y": `${splash.y}%`,
-                } as CSSProperties
-              }
+              style={{ "--splash-x": `${splash.x}%`, "--splash-y": `${splash.y}%` } as CSSProperties}
               aria-hidden="true"
             >
               <span />
@@ -805,20 +952,13 @@ export default function Home() {
           </div>
 
           {status === "playing" && (
-            <div
-              className="jump-console"
-              onPointerDown={(event) => event.stopPropagation()}
-            >
+            <div className="jump-console" onPointerDown={(event) => event.stopPropagation()}>
               <div className="aim-panel">
                 <div className="aim-instruction">
                   <span>光点进绿色</span>
                   <strong>再按跳！</strong>
                 </div>
-                <div
-                  className="aim-track"
-                  style={aimStyle}
-                  aria-label="跳跃时机指示器"
-                >
+                <div className="aim-track" style={aimStyle} aria-label="跳跃时机指示器">
                   <span className="aim-success-zone" />
                   <i className="aim-marker" />
                 </div>
@@ -836,146 +976,141 @@ export default function Home() {
           )}
         </div>
 
-        {status === "welcome" && (
+        {status === "map" && (
           <div className="game-overlay">
-            <div
-              className="welcome-card welcome-card--challenge"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="welcome-title"
-            >
+            <div className="welcome-card welcome-card--challenge level-map-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
               <div className="mascot-wrap mascot-wrap--compact">
                 <span className="mascot-spark mascot-spark--one">✦</span>
                 <span className="mascot-spark mascot-spark--two">✦</span>
                 <Frog mascot />
               </div>
-              <p className="eyebrow">选一个挑战</p>
-              <h2 id="welcome-title">追上移动的荷叶！</h2>
+              <p className="eyebrow">小呱的三关冒险</p>
+              <h2 id="welcome-title">从荷叶跳到星光！</h2>
               <p className="welcome-copy welcome-copy--compact">
-                等光点进入绿色再按“跳！”；太早、太晚或超时都会落水。
-                爱心用完，本局结束。
+                先完成前一关，下一片荷塘就会亮起来。失败没关系，爱心会重新装满。
               </p>
 
-              <div className="difficulty-grid" aria-label="选择游戏难度">
-                {(Object.keys(DIFFICULTIES) as DifficultyId[]).map((id) => {
-                  const option = DIFFICULTIES[id];
-                  const selected = difficulty === id;
+              <div className="level-map" aria-label="选择游戏关卡">
+                {LEVEL_IDS.map((id) => {
+                  const level = LEVELS[id];
+                  const locked = id > unlockedLevel;
+                  const completed = completedLevels.includes(id);
+                  const selected = id === selectedLevelId;
                   return (
                     <button
-                      className={`difficulty-button difficulty-button--${id} ${
-                        selected ? "difficulty-button--selected" : ""
-                      }`}
+                      className={`level-card level-card--${level.theme} ${selected ? "level-card--selected" : ""} ${locked ? "level-card--locked" : ""} ${completed ? "level-card--complete" : ""}`}
                       type="button"
                       key={id}
-                      onClick={() => setDifficulty(id)}
+                      disabled={locked}
+                      onClick={() => setSelectedLevelId(id)}
                       aria-pressed={selected}
+                      aria-label={locked ? `第 ${id} 关 ${level.name}，尚未解锁` : `选择第 ${id} 关 ${level.name}`}
                     >
-                      <span className="difficulty-symbol" aria-hidden="true">
-                        {option.symbol}
-                      </span>
-                      <strong>{option.label}</strong>
-                      <small>{option.note}</small>
+                      <span className="level-card__number">{id}</span>
+                      <span className="level-card__symbol" aria-hidden="true">{locked ? "🔒" : completed ? "★" : level.symbol}</span>
+                      <strong>{level.name}</strong>
+                      <small>{locked ? "完成上一关解锁" : level.mapHint}</small>
                     </button>
                   );
                 })}
               </div>
 
-              <button
-                className="primary-button"
-                type="button"
-                onClick={startGame}
-              >
-                <span>开始挑战</span>
-                <span className="button-arrow" aria-hidden="true">
-                  →
-                </span>
+              <button className="primary-button" type="button" onClick={() => startLevel(selectedLevelId)}>
+                <span>开始第 {selectedLevelId} 关</span>
+                <span className="button-arrow" aria-hidden="true">→</span>
               </button>
-              <p className="keyboard-hint">♫ 点击开始后会播放背景音乐</p>
+              <p className="keyboard-hint">★ 已解锁第 {unlockedLevel} 关 · 点击开始后会播放背景音乐</p>
             </div>
           </div>
         )}
 
-        {status === "finished" && (
+        {status === "levelComplete" && (
           <div className="game-overlay game-overlay--celebration">
-            <div
-              className="finish-card"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="finish-title"
-            >
+            <div className="finish-card" role="dialog" aria-modal="true" aria-labelledby="finish-title">
               <div className="confetti" aria-hidden="true">
                 {Array.from({ length: 16 }, (_, index) => (
                   <i
                     key={index}
-                    style={
-                      {
-                        "--confetti-x": `${5 + index * 6}%`,
-                        "--confetti-hue": `${index * 43}deg`,
-                        "--confetti-delay": `${index * -0.14}s`,
-                        "--confetti-duration": `${2.2 + index * 0.06}s`,
-                        "--confetti-tilt": `${index * 23}deg`,
-                      } as CSSProperties
-                    }
+                    style={{
+                      "--confetti-x": `${5 + index * 6}%`,
+                      "--confetti-hue": `${index * 43}deg`,
+                      "--confetti-delay": `${index * -0.14}s`,
+                      "--confetti-duration": `${2.2 + index * 0.06}s`,
+                      "--confetti-tilt": `${index * 23}deg`,
+                    } as CSSProperties}
                   />
                 ))}
               </div>
-              <div className="finish-badge" aria-hidden="true">
-                <span>★</span>
-              </div>
-              <p className="eyebrow">{selectedDifficulty.shortLabel}完成</p>
+              <div className="finish-badge" aria-hidden="true"><span>★</span></div>
+              <p className="eyebrow">第 {activeLevelId} 关通关</p>
               <h2 id="finish-title">太棒啦！</h2>
-              <p className="finish-copy">
-                小呱追上了所有荷叶，还收集了 8 颗星星！
-              </p>
-              <div className="finish-stars" aria-label="八颗星星">
-                {Array.from({ length: TOTAL_JUMPS }, (_, index) => (
-                  <span key={index}>★</span>
+              <p className="finish-copy">小呱穿过了{activeLevel.name}，收集了 {activeTotalJumps} 颗星星！第 {activeLevelId + 1} 关已经亮起来啦。</p>
+              <div className="finish-stars" aria-label={`本关 ${activeTotalJumps} 颗星星`}>
+                {Array.from({ length: activeTotalJumps }, (_, index) => <span key={index}>★</span>)}
+              </div>
+              <div className="finish-actions">
+                <button className="primary-button" type="button" onClick={() => startLevel((activeLevelId + 1) as LevelId)}>
+                  <span>去第 {activeLevelId + 1} 关</span>
+                  <span className="button-arrow" aria-hidden="true">→</span>
+                </button>
+                <button className="secondary-button" type="button" onClick={goToMap}>关卡地图</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {status === "adventureComplete" && (
+          <div className="game-overlay game-overlay--celebration">
+            <div className="finish-card" role="dialog" aria-modal="true" aria-labelledby="adventure-title">
+              <div className="confetti" aria-hidden="true">
+                {Array.from({ length: 20 }, (_, index) => (
+                  <i
+                    key={index}
+                    style={{
+                      "--confetti-x": `${2 + index * 5}%`,
+                      "--confetti-hue": `${index * 31}deg`,
+                      "--confetti-delay": `${index * -0.12}s`,
+                      "--confetti-duration": `${2.1 + index * 0.05}s`,
+                      "--confetti-tilt": `${index * 19}deg`,
+                    } as CSSProperties}
+                  />
                 ))}
               </div>
-              <button
-                className="primary-button"
-                type="button"
-                onClick={startGame}
-              >
-                <span>再玩一次</span>
-                <span className="button-arrow" aria-hidden="true">
-                  ↻
-                </span>
-              </button>
+              <div className="finish-badge" aria-hidden="true"><span>✦</span></div>
+              <p className="eyebrow">三关全部完成</p>
+              <h2 id="adventure-title">你是星光高手！</h2>
+              <p className="finish-copy">小呱已经穿过阳光、蝴蝶和星光三片荷塘，快乐到家啦！</p>
+              <div className="finish-stars" aria-label="三关完成">
+                {LEVEL_IDS.map((id) => <span key={id}>★</span>)}
+              </div>
+              <div className="finish-actions">
+                <button className="primary-button" type="button" onClick={() => startLevel(3)}>
+                  <span>再玩第 3 关</span>
+                  <span className="button-arrow" aria-hidden="true">↻</span>
+                </button>
+                <button className="secondary-button" type="button" onClick={goToMap}>关卡地图</button>
+              </div>
             </div>
           </div>
         )}
 
         {status === "gameover" && (
           <div className="game-overlay game-overlay--gameover">
-            <div
-              className="finish-card gameover-card"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="gameover-title"
-            >
-              <div className="rest-moon" aria-hidden="true">
-                <Frog mascot />
+            <div className="finish-card gameover-card" role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+              <div className="rest-moon" aria-hidden="true"><Frog mascot /></div>
+              <p className="eyebrow">第 {activeLevelId} 关暂停一下</p>
+              <h2 id="gameover-title">再试一次吧！</h2>
+              <p className="finish-copy">爱心用完啦，但已经追到 {stars} 颗星星了。第 {activeLevelId} 关还在等你，慢慢来一定行。</p>
+              <div className="round-score" aria-label={`本关得到 ${stars} 颗星`}>
+                <span>★</span><strong>{stars}</strong>
               </div>
-              <p className="eyebrow">本局结束</p>
-              <h2 id="gameover-title">挑战失败</h2>
-              <p className="finish-copy">
-                爱心用完啦，但已经追到 {stars} 颗星星了。再试一次一定行。
-              </p>
-              <div className="round-score" aria-label={`本轮得到 ${stars} 颗星`}>
-                <span>★</span>
-                <strong>{stars}</strong>
+              <div className="finish-actions">
+                <button className="primary-button" type="button" onClick={() => startLevel(activeLevelId)}>
+                  <span>再试本关</span>
+                  <span className="button-arrow" aria-hidden="true">↻</span>
+                </button>
+                <button className="secondary-button" type="button" onClick={goToMap}>关卡地图</button>
               </div>
-              <button
-                className="primary-button"
-                type="button"
-                onClick={startGame}
-              >
-                <span>再试一次</span>
-                <span className="button-arrow" aria-hidden="true">
-                  ↻
-                </span>
-              </button>
             </div>
           </div>
         )}

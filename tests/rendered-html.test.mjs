@@ -22,16 +22,20 @@ async function render() {
   );
 }
 
-test("server-renders the frog game welcome screen", async () => {
+test("server-renders the frog game level map", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
+  const renderedText = html.replace(/<!--[\s\S]*?-->/g, "");
   assert.match(html, /<title>青蛙跳跳跳｜小呱的荷叶挑战<\/title>/i);
-  assert.match(html, /追上移动的荷叶/);
-  assert.match(html, /开始挑战/);
-  assert.match(html, /太早、太晚或超时都会落水/);
-  assert.match(html, /爱心用完，本局结束/);
+  assert.match(renderedText, /小呱的三关冒险/);
+  assert.match(renderedText, /从荷叶跳到星光/);
+  assert.match(renderedText, /阳光荷塘/);
+  assert.match(renderedText, /蝴蝶花湾/);
+  assert.match(renderedText, /星光荷塘/);
+  assert.match(renderedText, /开始第 1 关/);
+  assert.match(renderedText, /完成上一关解锁/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });

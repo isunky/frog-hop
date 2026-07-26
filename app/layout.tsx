@@ -4,7 +4,7 @@ import "./globals.css";
 
 const title = "青蛙跳跳跳｜小呱的荷叶挑战";
 const description =
-  "选择难度，追上移动的星星荷叶，伴着轻快音乐帮小青蛙跳回家。";
+  "闯过阳光、蝴蝶和星光三片荷塘，伴着轻快音乐帮小青蛙一路跳回家。";
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();

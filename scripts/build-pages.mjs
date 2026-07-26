@@ -43,9 +43,9 @@ const html = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ddf8ef">
-  <meta name="description" content="青蛙跳跳跳——有难度、有音乐、会失败的儿童点击游戏">
+  <meta name="description" content="青蛙跳跳跳——闯过三片主题荷塘的儿童点击游戏">
   <meta property="og:title" content="青蛙跳跳跳｜小呱的荷叶挑战">
-  <meta property="og:description" content="选择难度，追上移动的星星荷叶，伴着轻快音乐帮小青蛙跳回家。">
+  <meta property="og:description" content="闯过阳光、蝴蝶和星光三片荷塘，伴着轻快音乐帮小青蛙一路跳回家。">
   <meta property="og:image" content="https://isunky.github.io/frog-hop/og.png">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://isunky.github.io/frog-hop/">
