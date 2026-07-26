@@ -957,10 +957,10 @@ export default function Home() {
               <div className="rest-moon" aria-hidden="true">
                 <Frog mascot />
               </div>
-              <p className="eyebrow">休息一下</p>
-              <h2 id="gameover-title">差一点点！</h2>
+              <p className="eyebrow">本局结束</p>
+              <h2 id="gameover-title">挑战失败</h2>
               <p className="finish-copy">
-                已经追到 {stars} 颗星星了，再试一次一定行。
+                爱心用完啦，但已经追到 {stars} 颗星星了。再试一次一定行。
               </p>
               <div className="round-score" aria-label={`本轮得到 ${stars} 颗星`}>
                 <span>★</span>
