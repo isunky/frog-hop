@@ -31,5 +31,7 @@ test("server-renders the frog game welcome screen", async () => {
   assert.match(html, /<title>青蛙跳跳跳｜小呱的荷叶挑战<\/title>/i);
   assert.match(html, /追上移动的荷叶/);
   assert.match(html, /开始挑战/);
+  assert.match(html, /太早、太晚或超时都会落水/);
+  assert.match(html, /爱心用完，本局结束/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });

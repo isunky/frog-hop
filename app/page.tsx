@@ -11,7 +11,7 @@ import {
 
 type GameStatus = "welcome" | "playing" | "finished" | "gameover";
 type DifficultyId = "easy" | "brave" | "expert";
-type MissReason = "miss" | "timeout";
+type MissReason = "miss" | "timeout" | "timing";
 
 type Pad = {
   x: number;
@@ -35,14 +35,14 @@ type Note = [
 ];
 
 const COURSE: Pad[] = [
-  { x: 50, y: 84, size: 96, tilt: -7 },
-  { x: 25, y: 75, size: 82, tilt: 8 },
-  { x: 67, y: 67, size: 90, tilt: -4 },
-  { x: 39, y: 57, size: 84, tilt: 6 },
-  { x: 74, y: 48, size: 88, tilt: -8 },
-  { x: 48, y: 39, size: 84, tilt: 5 },
-  { x: 22, y: 30, size: 80, tilt: -5 },
-  { x: 61, y: 23, size: 88, tilt: 7 },
+  { x: 50, y: 76, size: 96, tilt: -7 },
+  { x: 25, y: 68, size: 82, tilt: 8 },
+  { x: 67, y: 60, size: 90, tilt: -4 },
+  { x: 39, y: 52, size: 84, tilt: 6 },
+  { x: 74, y: 44, size: 88, tilt: -8 },
+  { x: 48, y: 36, size: 84, tilt: 5 },
+  { x: 22, y: 28, size: 80, tilt: -5 },
+  { x: 61, y: 21, size: 88, tilt: 7 },
   { x: 50, y: 13, size: 104, tilt: -3 },
 ];
 
@@ -58,6 +58,8 @@ const DIFFICULTIES = {
     note: "荷叶慢慢动",
     hearts: 4,
     turnMs: 6500,
+    aimMs: 3000,
+    successWidth: 46,
     move: 20,
     moveDuration: 3.4,
     padScale: 1.08,
@@ -70,6 +72,8 @@ const DIFFICULTIES = {
     note: "速度刚刚好",
     hearts: 3,
     turnMs: 4300,
+    aimMs: 2200,
+    successWidth: 30,
     move: 36,
     moveDuration: 2.45,
     padScale: 0.92,
@@ -82,6 +86,8 @@ const DIFFICULTIES = {
     note: "又快又灵活",
     hearts: 2,
     turnMs: 3000,
+    aimMs: 1500,
+    successWidth: 18,
     move: 50,
     moveDuration: 1.8,
     padScale: 0.78,
@@ -136,6 +142,7 @@ export default function Home() {
   const [stars, setStars] = useState(0);
   const [hearts, setHearts] = useState(DIFFICULTIES.brave.hearts);
   const [timeLeft, setTimeLeft] = useState(100);
+  const [aimPosition, setAimPosition] = useState(0);
   const [jumping, setJumping] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
@@ -150,6 +157,7 @@ export default function Home() {
   const countdownRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
   const heartsRef = useRef(DIFFICULTIES.brave.hearts);
+  const aimPositionRef = useRef(0);
   const recoveringRef = useRef(false);
 
   const selectedDifficulty = DIFFICULTIES[difficulty];
@@ -295,6 +303,8 @@ export default function Home() {
     setStars(0);
     setHearts(startingHearts);
     setTimeLeft(100);
+    setAimPosition(0);
+    aimPositionRef.current = 0;
     setJumping(false);
     setRecovering(true);
     setSplash(null);
@@ -335,7 +345,15 @@ export default function Home() {
       const nextHearts = Math.max(0, heartsRef.current - 1);
       heartsRef.current = nextHearts;
       setHearts(nextHearts);
-      setCheer(reason === "timeout" ? "星星跑掉啦！" : "扑通！差一点！");
+      const missMessage =
+        reason === "timeout"
+          ? "时间到，扑通！"
+          : reason === "timing"
+            ? aimPositionRef.current < 50
+              ? "太早啦，扑通！"
+              : "太晚啦，扑通！"
+            : "扑通！差一点！";
+      setCheer(missMessage);
 
       const target = COURSE[step + 1];
       setSplash({
@@ -365,6 +383,8 @@ export default function Home() {
         }
 
         setTimeLeft(100);
+        setAimPosition(0);
+        aimPositionRef.current = 0;
         setCheer("");
         setTurnKey((value) => value + 1);
       }, 920);
@@ -396,6 +416,8 @@ export default function Home() {
     setCheer("");
     setJumping(true);
     setTimeLeft(100);
+    setAimPosition(0);
+    aimPositionRef.current = 0;
     setStep(nextStep);
     playNotes([
       [330, 0, 0.13],
@@ -437,6 +459,35 @@ export default function Home() {
     stopCountdown,
   ]);
 
+  const attemptJump = useCallback(() => {
+    if (
+      status !== "playing" ||
+      jumping ||
+      recoveringRef.current ||
+      step >= TOTAL_JUMPS
+    ) {
+      return;
+    }
+
+    const successHalfWidth = selectedDifficulty.successWidth / 2;
+    const lowerBound = 50 - successHalfWidth;
+    const upperBound = 50 + successHalfWidth;
+    const position = aimPositionRef.current;
+
+    if (position >= lowerBound && position <= upperBound) {
+      jumpToNextPad();
+    } else {
+      registerMiss("timing");
+    }
+  }, [
+    jumping,
+    jumpToNextPad,
+    registerMiss,
+    selectedDifficulty.successWidth,
+    status,
+    step,
+  ]);
+
   const handlePondPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -461,13 +512,21 @@ export default function Home() {
     }
 
     const duration = DIFFICULTIES[difficulty].turnMs;
+    const aimDuration = DIFFICULTIES[difficulty].aimMs;
     const startedAt = performance.now();
     setTimeLeft(100);
+    setAimPosition(0);
+    aimPositionRef.current = 0;
 
     countdownRef.current = window.setInterval(() => {
       const elapsed = performance.now() - startedAt;
       const remaining = Math.max(0, 100 - (elapsed / duration) * 100);
+      const aimPhase = (elapsed % aimDuration) / aimDuration;
+      const nextAimPosition =
+        aimPhase <= 0.5 ? aimPhase * 200 : (1 - aimPhase) * 200;
       setTimeLeft(remaining);
+      setAimPosition(nextAimPosition);
+      aimPositionRef.current = nextAimPosition;
 
       if (remaining <= 0) {
         stopCountdown();
@@ -502,7 +561,7 @@ export default function Home() {
       if ((event.target as HTMLElement | null)?.tagName === "BUTTON") return;
       event.preventDefault();
       if (status === "playing") {
-        jumpToNextPad();
+        attemptJump();
       } else {
         startGame();
       }
@@ -510,7 +569,7 @@ export default function Home() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [jumpToNextPad, startGame, status]);
+  }, [attemptJump, startGame, status]);
 
   useEffect(
     () => () => {
@@ -530,6 +589,11 @@ export default function Home() {
 
   const timerStyle = {
     "--timer-left": `${timeLeft}%`,
+  } as CSSProperties;
+  const aimStyle = {
+    "--aim-position": `${aimPosition}%`,
+    "--success-width": `${selectedDifficulty.successWidth}%`,
+    "--success-start": `${50 - selectedDifficulty.successWidth / 2}%`,
   } as CSSProperties;
 
   return (
@@ -663,9 +727,9 @@ export default function Home() {
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    jumpToNextPad();
+                    attemptJump();
                   }}
-                  aria-label={`追上第 ${index} 片移动的发光荷叶`}
+                  aria-label={`尝试跳向第 ${index} 片移动的发光荷叶`}
                 >
                   <span className="lily-pad__leaf" />
                   <span className="target-halo" />
@@ -741,10 +805,34 @@ export default function Home() {
           </div>
 
           {status === "playing" && (
-            <p className="helper-text">
-              <span className="helper-star">★</span>
-              追上移动的星星荷叶
-            </p>
+            <div
+              className="jump-console"
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div className="aim-panel">
+                <div className="aim-instruction">
+                  <span>光点进绿色</span>
+                  <strong>再按跳！</strong>
+                </div>
+                <div
+                  className="aim-track"
+                  style={aimStyle}
+                  aria-label="跳跃时机指示器"
+                >
+                  <span className="aim-success-zone" />
+                  <i className="aim-marker" />
+                </div>
+              </div>
+              <button
+                className="jump-button"
+                type="button"
+                disabled={jumping || recovering}
+                onClick={attemptJump}
+                aria-label="现在跳跃"
+              >
+                跳！
+              </button>
+            </div>
           )}
         </div>
 
@@ -764,7 +852,8 @@ export default function Home() {
               <p className="eyebrow">选一个挑战</p>
               <h2 id="welcome-title">追上移动的荷叶！</h2>
               <p className="welcome-copy welcome-copy--compact">
-                点中星星才能跳过去，点空会少一颗爱心。
+                等光点进入绿色再按“跳！”；太早、太晚或超时都会落水。
+                爱心用完，本局结束。
               </p>
 
               <div className="difficulty-grid" aria-label="选择游戏难度">
