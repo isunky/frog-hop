@@ -6,9 +6,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
-type GameStatus = "welcome" | "playing" | "finished";
+type GameStatus = "welcome" | "playing" | "finished" | "gameover";
+type DifficultyId = "easy" | "brave" | "expert";
+type MissReason = "miss" | "timeout";
 
 type Pad = {
   x: number;
@@ -16,6 +19,20 @@ type Pad = {
   size: number;
   tilt: number;
 };
+
+type Splash = {
+  x: number;
+  y: number;
+  id: number;
+};
+
+type Note = [
+  frequency: number,
+  delay: number,
+  duration: number,
+  volume?: number,
+  wave?: OscillatorType,
+];
 
 const COURSE: Pad[] = [
   { x: 50, y: 84, size: 96, tilt: -7 },
@@ -30,7 +47,46 @@ const COURSE: Pad[] = [
 ];
 
 const TOTAL_JUMPS = COURSE.length - 1;
-const CHEERS = ["好棒！", "跳得真高！", "呱呱厉害！", "再跳一个！"];
+const CHEERS = ["好棒！", "跳得真准！", "呱呱厉害！", "追上它啦！"];
+
+const DIFFICULTIES = {
+  easy: {
+    id: "easy",
+    label: "轻松",
+    shortLabel: "轻松模式",
+    symbol: "●",
+    note: "荷叶慢慢动",
+    hearts: 4,
+    turnMs: 6500,
+    move: 20,
+    moveDuration: 3.4,
+    padScale: 1.08,
+  },
+  brave: {
+    id: "brave",
+    label: "勇气",
+    shortLabel: "勇气挑战",
+    symbol: "★",
+    note: "速度刚刚好",
+    hearts: 3,
+    turnMs: 4300,
+    move: 36,
+    moveDuration: 2.45,
+    padScale: 0.92,
+  },
+  expert: {
+    id: "expert",
+    label: "高手",
+    shortLabel: "跳跳高手",
+    symbol: "◆",
+    note: "又快又灵活",
+    hearts: 2,
+    turnMs: 3000,
+    move: 50,
+    moveDuration: 1.8,
+    padScale: 0.78,
+  },
+} as const;
 
 type AudioWindow = typeof window & {
   webkitAudioContext?: typeof AudioContext;
@@ -75,14 +131,28 @@ function Frog({
 
 export default function Home() {
   const [status, setStatus] = useState<GameStatus>("welcome");
+  const [difficulty, setDifficulty] = useState<DifficultyId>("brave");
   const [step, setStep] = useState(0);
   const [stars, setStars] = useState(0);
+  const [hearts, setHearts] = useState(DIFFICULTIES.brave.hearts);
+  const [timeLeft, setTimeLeft] = useState(100);
   const [jumping, setJumping] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [cheer, setCheer] = useState("");
   const [round, setRound] = useState(0);
+  const [turnKey, setTurnKey] = useState(0);
+  const [splash, setSplash] = useState<Splash | null>(null);
+
   const audioRef = useRef<AudioContext | null>(null);
+  const musicTimerRef = useRef<number | null>(null);
+  const musicNodesRef = useRef<OscillatorNode[]>([]);
+  const countdownRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
+  const heartsRef = useRef(DIFFICULTIES.brave.hearts);
+  const recoveringRef = useRef(false);
+
+  const selectedDifficulty = DIFFICULTIES[difficulty];
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((timer) => window.clearTimeout(timer));
@@ -94,64 +164,243 @@ export default function Home() {
     timersRef.current.push(timer);
   }, []);
 
+  const stopCountdown = useCallback(() => {
+    if (countdownRef.current !== null) {
+      window.clearInterval(countdownRef.current);
+      countdownRef.current = null;
+    }
+  }, []);
+
+  const getAudio = useCallback(() => {
+    const AudioContextClass =
+      window.AudioContext || (window as AudioWindow).webkitAudioContext;
+    if (!AudioContextClass) return null;
+
+    if (!audioRef.current || audioRef.current.state === "closed") {
+      audioRef.current = new AudioContextClass();
+    }
+    void audioRef.current.resume();
+    return audioRef.current;
+  }, []);
+
   const playNotes = useCallback(
-    (notes: Array<[number, number, number]>) => {
+    (notes: Note[]) => {
       if (!soundOn) return;
+      const audio = getAudio();
+      if (!audio) return;
 
-      const AudioContextClass =
-        window.AudioContext || (window as AudioWindow).webkitAudioContext;
-      if (!AudioContextClass) return;
+      notes.forEach(
+        ([frequency, delay, duration, volume = 0.16, wave = "sine"]) => {
+          const oscillator = audio.createOscillator();
+          const gain = audio.createGain();
+          const startsAt = audio.currentTime + delay;
+          const endsAt = startsAt + duration;
 
-      const audio = audioRef.current ?? new AudioContextClass();
-      audioRef.current = audio;
-      void audio.resume();
-
-      notes.forEach(([frequency, delay, duration]) => {
-        const oscillator = audio.createOscillator();
-        const gain = audio.createGain();
-        const startsAt = audio.currentTime + delay;
-        const endsAt = startsAt + duration;
-
-        oscillator.type = "sine";
-        oscillator.frequency.setValueAtTime(frequency, startsAt);
-        gain.gain.setValueAtTime(0.0001, startsAt);
-        gain.gain.exponentialRampToValueAtTime(0.16, startsAt + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, endsAt);
-        oscillator.connect(gain);
-        gain.connect(audio.destination);
-        oscillator.start(startsAt);
-        oscillator.stop(endsAt + 0.03);
-      });
+          oscillator.type = wave;
+          oscillator.frequency.setValueAtTime(frequency, startsAt);
+          gain.gain.setValueAtTime(0.0001, startsAt);
+          gain.gain.exponentialRampToValueAtTime(volume, startsAt + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, endsAt);
+          oscillator.connect(gain);
+          gain.connect(audio.destination);
+          oscillator.start(startsAt);
+          oscillator.stop(endsAt + 0.03);
+        },
+      );
     },
-    [soundOn],
+    [getAudio, soundOn],
   );
+
+  const stopMusic = useCallback(() => {
+    if (musicTimerRef.current !== null) {
+      window.clearInterval(musicTimerRef.current);
+      musicTimerRef.current = null;
+    }
+    musicNodesRef.current.forEach((node) => {
+      try {
+        node.stop();
+      } catch {
+        // The note may already have ended.
+      }
+    });
+    musicNodesRef.current = [];
+  }, []);
+
+  const scheduleMusicLoop = useCallback(() => {
+    if (!soundOn) return;
+    const audio = getAudio();
+    if (!audio) return;
+
+    const melody: Note[] = [
+      [523.25, 0, 0.24, 0.035, "triangle"],
+      [659.25, 0.45, 0.24, 0.035, "triangle"],
+      [783.99, 0.9, 0.3, 0.04, "triangle"],
+      [659.25, 1.38, 0.2, 0.03, "triangle"],
+      [587.33, 2.05, 0.24, 0.035, "triangle"],
+      [698.46, 2.5, 0.24, 0.035, "triangle"],
+      [880, 2.95, 0.3, 0.04, "triangle"],
+      [698.46, 3.43, 0.2, 0.03, "triangle"],
+      [659.25, 4.1, 0.24, 0.035, "triangle"],
+      [783.99, 4.55, 0.24, 0.035, "triangle"],
+      [987.77, 5, 0.32, 0.04, "triangle"],
+      [783.99, 5.52, 0.34, 0.032, "triangle"],
+      [261.63, 0, 0.5, 0.014, "sine"],
+      [293.66, 2.05, 0.5, 0.014, "sine"],
+      [329.63, 4.1, 0.5, 0.014, "sine"],
+    ];
+
+    melody.forEach(([frequency, delay, duration, volume, wave]) => {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      const startsAt = audio.currentTime + delay;
+      const endsAt = startsAt + duration;
+
+      oscillator.type = wave ?? "triangle";
+      oscillator.frequency.setValueAtTime(frequency, startsAt);
+      gain.gain.setValueAtTime(0.0001, startsAt);
+      gain.gain.exponentialRampToValueAtTime(volume ?? 0.03, startsAt + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, endsAt);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start(startsAt);
+      oscillator.stop(endsAt + 0.03);
+      musicNodesRef.current.push(oscillator);
+      oscillator.addEventListener(
+        "ended",
+        () => {
+          musicNodesRef.current = musicNodesRef.current.filter(
+            (node) => node !== oscillator,
+          );
+        },
+        { once: true },
+      );
+    });
+  }, [getAudio, soundOn]);
+
+  const startMusic = useCallback(() => {
+    if (!soundOn || musicTimerRef.current !== null) return;
+    scheduleMusicLoop();
+    musicTimerRef.current = window.setInterval(scheduleMusicLoop, 6150);
+  }, [scheduleMusicLoop, soundOn]);
 
   const startGame = useCallback(() => {
     clearTimers();
+    stopCountdown();
+    const startingHearts = DIFFICULTIES[difficulty].hearts;
+
+    recoveringRef.current = true;
+    heartsRef.current = startingHearts;
     setRound((value) => value + 1);
     setStep(0);
     setStars(0);
+    setHearts(startingHearts);
+    setTimeLeft(100);
     setJumping(false);
-    setCheer("跟着星星走！");
+    setRecovering(true);
+    setSplash(null);
+    setCheer("准备——开始！");
+    setTurnKey((value) => value + 1);
     setStatus("playing");
     playNotes([
       [523, 0, 0.12],
       [659, 0.12, 0.14],
+      [784, 0.26, 0.18],
     ]);
-    later(() => setCheer(""), 1500);
-  }, [clearTimers, later, playNotes]);
+
+    later(() => {
+      recoveringRef.current = false;
+      setRecovering(false);
+      setCheer("");
+      setTurnKey((value) => value + 1);
+    }, 950);
+  }, [clearTimers, difficulty, later, playNotes, stopCountdown]);
+
+  const registerMiss = useCallback(
+    (reason: MissReason, point?: { x: number; y: number }) => {
+      if (
+        status !== "playing" ||
+        jumping ||
+        recoveringRef.current ||
+        step >= TOTAL_JUMPS
+      ) {
+        return;
+      }
+
+      clearTimers();
+      stopCountdown();
+      recoveringRef.current = true;
+      setRecovering(true);
+      setTimeLeft(0);
+
+      const nextHearts = Math.max(0, heartsRef.current - 1);
+      heartsRef.current = nextHearts;
+      setHearts(nextHearts);
+      setCheer(reason === "timeout" ? "星星跑掉啦！" : "扑通！差一点！");
+
+      const target = COURSE[step + 1];
+      setSplash({
+        x: point?.x ?? target.x,
+        y: point?.y ?? target.y,
+        id: Date.now(),
+      });
+      playNotes([
+        [294, 0, 0.16, 0.12, "sine"],
+        [220, 0.14, 0.24, 0.1, "sine"],
+      ]);
+
+      later(() => setSplash(null), 650);
+      later(() => {
+        recoveringRef.current = false;
+        setRecovering(false);
+
+        if (nextHearts === 0) {
+          setStatus("gameover");
+          setCheer("");
+          playNotes([
+            [392, 0, 0.16, 0.1],
+            [330, 0.16, 0.2, 0.1],
+            [262, 0.36, 0.28, 0.09],
+          ]);
+          return;
+        }
+
+        setTimeLeft(100);
+        setCheer("");
+        setTurnKey((value) => value + 1);
+      }, 920);
+    },
+    [
+      clearTimers,
+      jumping,
+      later,
+      playNotes,
+      status,
+      step,
+      stopCountdown,
+    ],
+  );
 
   const jumpToNextPad = useCallback(() => {
-    if (status !== "playing" || jumping || step >= TOTAL_JUMPS) return;
+    if (
+      status !== "playing" ||
+      jumping ||
+      recoveringRef.current ||
+      step >= TOTAL_JUMPS
+    ) {
+      return;
+    }
 
     clearTimers();
+    stopCountdown();
     const nextStep = step + 1;
     setCheer("");
     setJumping(true);
+    setTimeLeft(100);
     setStep(nextStep);
     playNotes([
       [330, 0, 0.13],
       [494, 0.12, 0.17],
+      [659, 0.28, 0.14, 0.1],
     ]);
 
     later(() => {
@@ -162,6 +411,7 @@ export default function Home() {
           ? "到家啦！"
           : CHEERS[(nextStep - 1) % CHEERS.length],
       );
+      setTurnKey((value) => value + 1);
     }, 620);
 
     if (nextStep === TOTAL_JUMPS) {
@@ -173,9 +423,9 @@ export default function Home() {
           [784, 0.28, 0.18],
           [1047, 0.48, 0.28],
         ]);
-      }, 1050);
+      }, 1120);
     } else {
-      later(() => setCheer(""), 1500);
+      later(() => setCheer(""), 1450);
     }
   }, [
     clearTimers,
@@ -184,11 +434,72 @@ export default function Home() {
     playNotes,
     status,
     step,
+    stopCountdown,
   ]);
+
+  const handlePondPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      registerMiss("miss", {
+        x: ((event.clientX - rect.left) / rect.width) * 100,
+        y: ((event.clientY - rect.top) / rect.height) * 100,
+      });
+    },
+    [registerMiss],
+  );
+
+  useEffect(() => {
+    stopCountdown();
+    if (
+      status !== "playing" ||
+      jumping ||
+      recovering ||
+      step >= TOTAL_JUMPS
+    ) {
+      return;
+    }
+
+    const duration = DIFFICULTIES[difficulty].turnMs;
+    const startedAt = performance.now();
+    setTimeLeft(100);
+
+    countdownRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      const remaining = Math.max(0, 100 - (elapsed / duration) * 100);
+      setTimeLeft(remaining);
+
+      if (remaining <= 0) {
+        stopCountdown();
+        registerMiss("timeout");
+      }
+    }, 50);
+
+    return stopCountdown;
+  }, [
+    difficulty,
+    jumping,
+    recovering,
+    registerMiss,
+    status,
+    step,
+    stopCountdown,
+    turnKey,
+  ]);
+
+  useEffect(() => {
+    if (status === "playing" && soundOn) {
+      startMusic();
+    } else {
+      stopMusic();
+    }
+    return stopMusic;
+  }, [soundOn, startMusic, status, stopMusic]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== "Space" && event.code !== "Enter") return;
+      if ((event.target as HTMLElement | null)?.tagName === "BUTTON") return;
       event.preventDefault();
       if (status === "playing") {
         jumpToNextPad();
@@ -204,15 +515,21 @@ export default function Home() {
   useEffect(
     () => () => {
       clearTimers();
+      stopCountdown();
+      stopMusic();
       void audioRef.current?.close();
     },
-    [clearTimers],
+    [clearTimers, stopCountdown, stopMusic],
   );
 
   const frogPad = COURSE[step];
   const frogPosition = {
     "--frog-x": `${frogPad.x}%`,
     "--frog-y": `${frogPad.y}%`,
+  } as CSSProperties;
+
+  const timerStyle = {
+    "--timer-left": `${timeLeft}%`,
   } as CSSProperties;
 
   return (
@@ -233,22 +550,22 @@ export default function Home() {
           </div>
 
           <div className="title-lockup">
-            <span className="title-kicker">小呱的荷叶旅行</span>
+            <span className="title-kicker">小呱的荷叶挑战</span>
             <h1>青蛙跳跳跳</h1>
           </div>
 
           <button
-            className="sound-button"
+            className={`sound-button ${soundOn ? "sound-button--playing" : ""}`}
             type="button"
             onClick={() => setSoundOn((value) => !value)}
-            aria-label={soundOn ? "关闭声音" : "打开声音"}
+            aria-label={soundOn ? "关闭背景音乐和音效" : "打开背景音乐和音效"}
             aria-pressed={soundOn}
           >
-            <span aria-hidden="true">{soundOn ? "♪" : "×"}</span>
+            <span aria-hidden="true">{soundOn ? "♫" : "×"}</span>
           </button>
         </header>
 
-        <div className="pond">
+        <div className="pond" onPointerDown={handlePondPointerDown}>
           <div className="pond-glow pond-glow--one" />
           <div className="pond-glow pond-glow--two" />
           <div className="water-ring water-ring--one" />
@@ -265,26 +582,90 @@ export default function Home() {
             <i />
           </div>
 
+          {status === "playing" && (
+            <div className="challenge-hud">
+              <div
+                className="lives-pill"
+                aria-label={`还剩 ${hearts} 颗爱心`}
+              >
+                {Array.from(
+                  { length: selectedDifficulty.hearts },
+                  (_, index) => (
+                    <span
+                      className={index < hearts ? "heart heart--full" : "heart"}
+                      key={index}
+                    >
+                      ♥
+                    </span>
+                  ),
+                )}
+              </div>
+
+              <div className="timer-panel">
+                <div className="timer-label">
+                  <span>{selectedDifficulty.shortLabel}</span>
+                  <strong>{timeLeft < 28 ? "快！" : "瞄准星星"}</strong>
+                </div>
+                <div
+                  className="timer-track"
+                  role="progressbar"
+                  aria-label="本次跳跃剩余时间"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(timeLeft)}
+                >
+                  <span
+                    className={`timer-fill ${
+                      timeLeft < 28 ? "timer-fill--danger" : ""
+                    }`}
+                    style={timerStyle}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {COURSE.map((pad, index) => {
             const isTarget = status === "playing" && index === step + 1;
             const isVisited = index <= step;
+            const targetSize = isTarget
+              ? Math.max(
+                  56,
+                  pad.size * selectedDifficulty.padScale - step * 1.4,
+                )
+              : pad.size;
+            const targetMove = selectedDifficulty.move + step * 1.8;
+            const moveDuration = Math.max(
+              1.25,
+              selectedDifficulty.moveDuration - step * 0.07,
+            );
             const padStyle = {
               "--pad-x": `${pad.x}%`,
               "--pad-y": `${pad.y}%`,
-              "--pad-size": `${pad.size}px`,
+              "--pad-size": `${targetSize}px`,
               "--pad-tilt": `${pad.tilt}deg`,
               "--pad-counter-tilt": `${pad.tilt * -1}deg`,
+              "--move-x": `${targetMove}px`,
+              "--move-y": `${Math.max(8, targetMove * 0.28)}px`,
+              "--move-duration": `${moveDuration}s`,
             } as CSSProperties;
 
             if (isTarget) {
               return (
                 <button
-                  className="lily-pad lily-pad--target"
+                  className={`lily-pad lily-pad--target ${
+                    recovering ? "lily-pad--paused" : ""
+                  }`}
                   style={padStyle}
-                  key={index}
+                  key={`${index}-${turnKey}`}
                   type="button"
-                  onClick={jumpToNextPad}
-                  aria-label={`跳到第 ${index} 片发光的荷叶`}
+                  disabled={recovering || jumping}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    jumpToNextPad();
+                  }}
+                  aria-label={`追上第 ${index} 片移动的发光荷叶`}
                 >
                   <span className="lily-pad__leaf" />
                   <span className="target-halo" />
@@ -328,6 +709,25 @@ export default function Home() {
             ✦
           </span>
 
+          {splash && (
+            <div
+              className="splash"
+              key={splash.id}
+              style={
+                {
+                  "--splash-x": `${splash.x}%`,
+                  "--splash-y": `${splash.y}%`,
+                } as CSSProperties
+              }
+              aria-hidden="true"
+            >
+              <span />
+              <i />
+              <i />
+              <b>扑通</b>
+            </div>
+          )}
+
           <div
             className={`frog-position ${jumping ? "frog-position--moving" : ""}`}
             style={frogPosition}
@@ -343,7 +743,7 @@ export default function Home() {
           {status === "playing" && (
             <p className="helper-text">
               <span className="helper-star">★</span>
-              点亮晶晶的荷叶
+              追上移动的星星荷叶
             </p>
           )}
         </div>
@@ -351,34 +751,57 @@ export default function Home() {
         {status === "welcome" && (
           <div className="game-overlay">
             <div
-              className="welcome-card"
+              className="welcome-card welcome-card--challenge"
               role="dialog"
               aria-modal="true"
               aria-labelledby="welcome-title"
             >
-              <div className="mascot-wrap">
+              <div className="mascot-wrap mascot-wrap--compact">
                 <span className="mascot-spark mascot-spark--one">✦</span>
                 <span className="mascot-spark mascot-spark--two">✦</span>
                 <Frog mascot />
               </div>
-              <p className="eyebrow">准备好了吗？</p>
-              <h2 id="welcome-title">帮小呱跳回家！</h2>
-              <p className="welcome-copy">
-                找到发光的星星，
-                <br />
-                点一下荷叶就能跳过去。
+              <p className="eyebrow">选一个挑战</p>
+              <h2 id="welcome-title">追上移动的荷叶！</h2>
+              <p className="welcome-copy welcome-copy--compact">
+                点中星星才能跳过去，点空会少一颗爱心。
               </p>
+
+              <div className="difficulty-grid" aria-label="选择游戏难度">
+                {(Object.keys(DIFFICULTIES) as DifficultyId[]).map((id) => {
+                  const option = DIFFICULTIES[id];
+                  const selected = difficulty === id;
+                  return (
+                    <button
+                      className={`difficulty-button difficulty-button--${id} ${
+                        selected ? "difficulty-button--selected" : ""
+                      }`}
+                      type="button"
+                      key={id}
+                      onClick={() => setDifficulty(id)}
+                      aria-pressed={selected}
+                    >
+                      <span className="difficulty-symbol" aria-hidden="true">
+                        {option.symbol}
+                      </span>
+                      <strong>{option.label}</strong>
+                      <small>{option.note}</small>
+                    </button>
+                  );
+                })}
+              </div>
+
               <button
                 className="primary-button"
                 type="button"
                 onClick={startGame}
               >
-                <span>开始跳跳</span>
+                <span>开始挑战</span>
                 <span className="button-arrow" aria-hidden="true">
                   →
                 </span>
               </button>
-              <p className="keyboard-hint">也可以按空格键</p>
+              <p className="keyboard-hint">♫ 点击开始后会播放背景音乐</p>
             </div>
           </div>
         )}
@@ -410,9 +833,11 @@ export default function Home() {
               <div className="finish-badge" aria-hidden="true">
                 <span>★</span>
               </div>
-              <p className="eyebrow">全部完成</p>
+              <p className="eyebrow">{selectedDifficulty.shortLabel}完成</p>
               <h2 id="finish-title">太棒啦！</h2>
-              <p className="finish-copy">小呱安全到家，还收集了 8 颗星星！</p>
+              <p className="finish-copy">
+                小呱追上了所有荷叶，还收集了 8 颗星星！
+              </p>
               <div className="finish-stars" aria-label="八颗星星">
                 {Array.from({ length: TOTAL_JUMPS }, (_, index) => (
                   <span key={index}>★</span>
@@ -424,6 +849,40 @@ export default function Home() {
                 onClick={startGame}
               >
                 <span>再玩一次</span>
+                <span className="button-arrow" aria-hidden="true">
+                  ↻
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {status === "gameover" && (
+          <div className="game-overlay game-overlay--gameover">
+            <div
+              className="finish-card gameover-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="gameover-title"
+            >
+              <div className="rest-moon" aria-hidden="true">
+                <Frog mascot />
+              </div>
+              <p className="eyebrow">休息一下</p>
+              <h2 id="gameover-title">差一点点！</h2>
+              <p className="finish-copy">
+                已经追到 {stars} 颗星星了，再试一次一定行。
+              </p>
+              <div className="round-score" aria-label={`本轮得到 ${stars} 颗星`}>
+                <span>★</span>
+                <strong>{stars}</strong>
+              </div>
+              <button
+                className="primary-button"
+                type="button"
+                onClick={startGame}
+              >
+                <span>再试一次</span>
                 <span className="button-arrow" aria-hidden="true">
                   ↻
                 </span>

@@ -28,8 +28,8 @@ test("server-renders the frog game welcome screen", async () => {
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>青蛙跳跳跳｜小呱的荷叶旅行<\/title>/i);
-  assert.match(html, /帮小呱跳回家/);
-  assert.match(html, /开始跳跳/);
+  assert.match(html, /<title>青蛙跳跳跳｜小呱的荷叶挑战<\/title>/i);
+  assert.match(html, /追上移动的荷叶/);
+  assert.match(html, /开始挑战/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });
