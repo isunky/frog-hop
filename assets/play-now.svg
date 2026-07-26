@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="150" viewBox="0 0 640 150" role="img" aria-labelledby="title desc">
+  <title id="title">立即开始游戏</title>
+  <desc id="desc">带有小青蛙、荷叶和播放图标的童趣游戏按钮</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff6ca"/>
+      <stop offset="1" stop-color="#d9f7ed"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#87d841"/>
+      <stop offset="1" stop-color="#39a75c"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="180%">
+      <feDropShadow dx="0" dy="7" stdDeviation="4" flood-color="#2e7355" flood-opacity=".23"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="624" height="134" rx="67" fill="url(#sky)" stroke="#3a9b73" stroke-width="5"/>
+  <path d="M26 75c11-19 36-31 64-31 22 0 40 7 54 20-14 14-32 22-54 22-28 0-53-12-64-31Z" fill="#b9edb3" opacity=".7"/>
+  <g filter="url(#shadow)">
+    <circle cx="97" cy="75" r="47" fill="url(#leaf)" stroke="#287c4b" stroke-width="4"/>
+    <circle cx="75" cy="54" r="17" fill="#69c93d" stroke="#287c4b" stroke-width="4"/>
+    <circle cx="119" cy="54" r="17" fill="#69c93d" stroke="#287c4b" stroke-width="4"/>
+    <ellipse cx="75" cy="53" rx="8" ry="10" fill="#fff"/>
+    <ellipse cx="119" cy="53" rx="8" ry="10" fill="#fff"/>
+    <circle cx="77" cy="55" r="4" fill="#263e31"/>
+    <circle cx="117" cy="55" r="4" fill="#263e31"/>
+    <ellipse cx="80" cy="90" rx="9" ry="6" fill="#ff9ca2" opacity=".9"/>
+    <ellipse cx="114" cy="90" rx="9" ry="6" fill="#ff9ca2" opacity=".9"/>
+    <path d="M89 82q8 10 17 0" fill="none" stroke="#1e6240" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <circle cx="189" cy="75" r="35" fill="#ffcf39" stroke="#ef9d22" stroke-width="4"/>
+  <path d="m180 56 25 19-25 19Z" fill="#fffdf1"/>
+  <text x="247" y="69" fill="#155f45" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="30" font-weight="700">和小呱一起出发吧</text>
+  <text x="247" y="107" fill="#26845f" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700">立即开始游戏  →</text>
+  <g fill="#f8bd28">
+    <path d="m576 33 5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1Z"/>
+    <circle cx="600" cy="101" r="4"/>
+    <circle cx="556" cy="113" r="3"/>
+  </g>
+</svg>

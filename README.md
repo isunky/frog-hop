@@ -6,7 +6,9 @@
 
 一款为小朋友设计的轻松点击游戏<br>看准时机，帮助小青蛙蹦蹦跳跳回到家 🌈
 
-[🎮 立即开始游戏](https://isunky.github.io/frog-hop/)
+<a href="https://isunky.github.io/frog-hop/">
+  <img src="./assets/play-now.svg" width="520" alt="立即开始游戏">
+</a>
 
 </div>
 
